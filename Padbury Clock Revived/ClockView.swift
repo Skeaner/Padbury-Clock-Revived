@@ -86,7 +86,7 @@ final class ClockView: ScreenSaverView {
     private var lastWaveDate: Date = Date()
     private var waveStartTime: CFTimeInterval? = nil
     private var waveTimer: Timer? = nil
-    private let waveDuration: TimeInterval = 6.5
+    private let waveDuration: TimeInterval = 6.0
 
     private var primaryScreen: NSScreen? {
         NSScreen.screens.first
@@ -543,16 +543,16 @@ final class ClockView: ScreenSaverView {
 
     private func drawBurnInWave(progress: Double) {
         let t = CGFloat(progress)
-        // Smoothstep easing for a calm, unhurried sweep
+        // Expressive ease-in-out sweep
         let eased = t * t * (3 - 2 * t)
 
         // Gentle breathing fade-in and fade-out at start and end of sweep
         let edgeFade: CGFloat
-        if t < 0.20 {
-            let f = t / 0.20
+        if t < 0.16 {
+            let f = t / 0.16
             edgeFade = f * f * (3 - 2 * f)
-        } else if t > 0.80 {
-            let f = (1 - t) / 0.20
+        } else if t > 0.84 {
+            let f = (1 - t) / 0.16
             edgeFade = f * f * (3 - 2 * f)
         } else {
             edgeFade = 1
@@ -562,51 +562,96 @@ final class ClockView: ScreenSaverView {
             let widthRatio: CGFloat
             let amplitudeRatio: CGFloat
             let frequency: CGFloat
+            let harmonicFrequency: CGFloat
+            let phaseSpeed: CGFloat
             let phaseOffset: CGFloat
             let leadOffset: CGFloat
+            let tiltRatio: CGFloat
             let alphaScale: CGFloat
             let slices: Int
         }
 
-        // Primary gentle S-curve silk veil + ultra-faint ambient companion mist
+        // Three counter-flowing soft silk veils for fluid aurora-like motion at delicate opacity
         let veils: [SilkVeil] = [
-            SilkVeil(widthRatio: 0.34, amplitudeRatio: 0.055, frequency: 1.35, phaseOffset: 1.05, leadOffset: -0.06, alphaScale: 0.38, slices: 10),
-            SilkVeil(widthRatio: 0.24, amplitudeRatio: 0.068, frequency: 1.45, phaseOffset: 0.15, leadOffset: 0.00, alphaScale: 0.78, slices: 16),
+            SilkVeil(
+                widthRatio: 0.34,
+                amplitudeRatio: 0.065,
+                frequency: 1.5,
+                harmonicFrequency: 2.9,
+                phaseSpeed: -3.2 * .pi,
+                phaseOffset: 0.9,
+                leadOffset: -0.08,
+                tiltRatio: 0.07,
+                alphaScale: 0.34,
+                slices: 8
+            ),
+            SilkVeil(
+                widthRatio: 0.22,
+                amplitudeRatio: 0.085,
+                frequency: 1.7,
+                harmonicFrequency: 3.4,
+                phaseSpeed: 4.4 * .pi,
+                phaseOffset: 0.15,
+                leadOffset: 0.00,
+                tiltRatio: 0.10,
+                alphaScale: 0.72,
+                slices: 14
+            ),
+            SilkVeil(
+                widthRatio: 0.14,
+                amplitudeRatio: 0.055,
+                frequency: 2.2,
+                harmonicFrequency: 4.1,
+                phaseSpeed: 5.6 * .pi,
+                phaseOffset: 2.4,
+                leadOffset: 0.07,
+                tiltRatio: 0.06,
+                alphaScale: 0.42,
+                slices: 10
+            ),
         ]
 
         let steps = 40
         let height = bounds.height
         let width = bounds.width
+        let swayFactor = sin(t * .pi)
 
         for veil in veils {
-            let veilProgress = max(0, min(1, eased + veil.leadOffset * sin(t * .pi)))
-            let maxWidth = max(48, width * veil.widthRatio)
+            let veilProgress = max(0, min(1, eased + veil.leadOffset * swayFactor))
+            let maxWidth = max(42, width * veil.widthRatio)
             let amplitude = max(10, width * veil.amplitudeRatio)
-            let travelStart = -maxWidth - amplitude
-            let travelEnd = width + maxWidth + amplitude
-            let centerX = travelStart + (travelEnd - travelStart) * veilProgress
-            let phase = veil.phaseOffset + t * .pi * 1.35
+            let tilt = width * veil.tiltRatio * swayFactor
+            let margin = maxWidth + amplitude + abs(tilt)
+            let centerX = -margin + (width + margin * 2) * veilProgress
+            let phase = veil.phaseOffset + t * veil.phaseSpeed
 
-            // Precompute the smooth S-curve centerline once per veil
+            // Precompute compound multi-harmonic undulating centerline and organic width breathing
             var centerlineX = [CGFloat](repeating: 0, count: steps + 1)
+            var widthScale = [CGFloat](repeating: 1, count: steps + 1)
             for step in 0...steps {
                 let yNorm = CGFloat(step) / CGFloat(steps)
-                centerlineX[step] = centerX + amplitude * sin(yNorm * veil.frequency * .pi + phase)
+                let primaryWave = sin(yNorm * veil.frequency * .pi + phase)
+                let secondaryWave = sin(yNorm * veil.harmonicFrequency * .pi - phase * 0.72 + veil.phaseOffset)
+                let diagonalLean = tilt * (yNorm - 0.5)
+                centerlineX[step] = centerX + diagonalLean + amplitude * (primaryWave * 0.70 + secondaryWave * 0.30)
+
+                let breath = 0.5 + 0.5 * sin(yNorm * 2.1 * .pi - phase * 0.65 + veil.phaseOffset)
+                widthScale[step] = 0.74 + 0.42 * breath
             }
 
             let peakOpacity = waveBaseAlpha * veil.alphaScale * edgeFade
             let sliceCount = max(2, veil.slices)
 
-            // Layer concentric contour-aligned strips so edges feather to zero cleanly with no hard cutoff
+            // Layer concentric contour-aligned strips so edges feather smoothly to zero
             for sliceIndex in 0..<sliceCount {
                 let frac = CGFloat(sliceIndex) / CGFloat(sliceCount - 1)
-                let trailingSpan = maxWidth * 0.68 * pow(1.0 - frac * 0.86, 1.45)
-                let leadingSpan = maxWidth * 0.32 * pow(1.0 - frac * 0.92, 1.75)
+                let baseTrailing = maxWidth * 0.68 * pow(1.0 - frac * 0.86, 1.45)
+                let baseLeading = maxWidth * 0.32 * pow(1.0 - frac * 0.92, 1.75)
 
                 let path = NSBezierPath()
                 for step in 0...steps {
                     let y = (CGFloat(step) / CGFloat(steps)) * height
-                    let pt = NSPoint(x: centerlineX[step] - trailingSpan, y: y)
+                    let pt = NSPoint(x: centerlineX[step] - baseTrailing * widthScale[step], y: y)
                     if step == 0 {
                         path.move(to: pt)
                     } else {
@@ -615,7 +660,7 @@ final class ClockView: ScreenSaverView {
                 }
                 for step in stride(from: steps, through: 0, by: -1) {
                     let y = (CGFloat(step) / CGFloat(steps)) * height
-                    path.line(to: NSPoint(x: centerlineX[step] + leadingSpan, y: y))
+                    path.line(to: NSPoint(x: centerlineX[step] + baseLeading * widthScale[step], y: y))
                 }
                 path.close()
 
