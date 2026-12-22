@@ -93,6 +93,7 @@ final class ClockView: ScreenSaverView {
     }
 
     private var shouldDrawClock: Bool {
+        if isPreview { return true }
         guard preferences.mainScreenOnly else { return true }
         guard let windowScreen = window?.screen else { return false }
         guard let primaryScreen else { return true }

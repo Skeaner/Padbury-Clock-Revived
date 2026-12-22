@@ -102,6 +102,9 @@ jobs:
             exit 1
           fi
 
+          echo "Checking NSPrincipalClass:"
+          plutil -extract NSPrincipalClass raw "${SAVER_PATH}/Contents/Info.plist"
+
           echo "Checking architectures:"
           lipo -info "${SAVER_PATH}/Contents/MacOS/Padbury Clock Revived"
 

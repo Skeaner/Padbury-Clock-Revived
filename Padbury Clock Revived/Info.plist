@@ -19,6 +19,6 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSPrincipalClass</key>
-	<string>ClockView</string>
+	<string>$(PRODUCT_MODULE_NAME).ClockView</string>
 </dict>
 </plist>
