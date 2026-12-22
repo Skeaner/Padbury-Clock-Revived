@@ -17,6 +17,16 @@ on:
         required: false
         default: false
         type: boolean
+      runner:
+        description: "GitHub-hosted macOS runner"
+        required: false
+        default: "macos-15-intel"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-15
+          - macos-26
 
 permissions:
   contents: write
@@ -24,7 +34,7 @@ permissions:
 jobs:
   build-and-release:
     name: Build macOS .saver and Publish Release
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner }}
 
     steps:
       - name: Checkout repository

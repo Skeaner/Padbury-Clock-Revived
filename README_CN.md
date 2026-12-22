@@ -44,7 +44,7 @@
 
 1. 进入 GitHub 仓库的 **Actions** 页面，选择 **Build and Release**。
 2. 点击 **Run workflow**，输入版本号（例如 `1.3.0` 或 `v1.3.0`），可选填更新说明与是否为预发布版本。
-3. 工作流将在 `macos-15` Runner 上自动执行：
+3. 工作流将在 GitHub 托管的 macOS Runner（默认 `macos-15-intel`，可在运行页自由切换）上自动执行：
    - 使用 Xcode 构建 Apple Silicon + Intel 双架构 Universal Binary（`arm64` + `x86_64`）`.saver` 文件，并注入输入的版本号；
    - 执行 Ad-hoc 签名并打包为 `Padbury.Clock.Revived.saver.zip`；
    - 自动创建并推送对应 Git Tag（`v<版本号>`）；

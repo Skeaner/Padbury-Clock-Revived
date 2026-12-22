@@ -44,7 +44,7 @@ This repository includes a manual release workflow at [`.github/workflows/releas
 
 1. Open the **Actions** tab in GitHub and select **Build and Release**.
 2. Click **Run workflow** and enter a semantic version number (e.g. `1.3.0` or `v1.3.0`), plus optional release notes.
-3. The workflow builds a Universal Binary (`arm64` + `x86_64`) `.saver` bundle on `macos-15`, applies ad-hoc signing, packages `Padbury.Clock.Revived.saver.zip`, creates and pushes the Git tag (`v<version>`), and publishes a GitHub Release automatically.
+3. The workflow builds a Universal Binary (`arm64` + `x86_64`) `.saver` bundle on a GitHub-hosted macOS runner (`macos-15-intel` by default, selectable), applies ad-hoc signing, packages `Padbury.Clock.Revived.saver.zip`, creates and pushes the Git tag (`v<version>`), and publishes a GitHub Release automatically.
 
 ## Credits
 
