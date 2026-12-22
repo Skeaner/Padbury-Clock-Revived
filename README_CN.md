@@ -7,7 +7,7 @@
 ![License](https://img.shields.io/github/license/Skeaner/Padbury-Clock-Revived)
 ![Latest Release](https://img.shields.io/github/v/release/Skeaner/Padbury-Clock-Revived)
 
-<img src="screenshots/screenshot-0.png" width="100%">
+<img src="screenshots/preview.png" width="100%">
 
 一款极简风格的 macOS 原生时钟屏幕保护程序，Fork 自 [Kamik423/Padbury-Clock-Revived](https://github.com/Kamik423/Padbury-Clock-Revived)，最初灵感源自 [Robert Padbury](https://twitter.com/Padbury) 的经典作品 [Padbury Clock](https://padbury.app)。
 

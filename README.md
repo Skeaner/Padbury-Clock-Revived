@@ -7,7 +7,7 @@ English | [简体中文](README_CN.md)
 ![License](https://img.shields.io/github/license/Skeaner/Padbury-Clock-Revived)
 ![Latest Release](https://img.shields.io/github/v/release/Skeaner/Padbury-Clock-Revived)
 
-<img src="screenshots/screenshot-0.png" width="100%">
+<img src="screenshots/preview.png" width="100%">
 
 A minimalist macOS clock screensaver forked from [Kamik423/Padbury-Clock-Revived](https://github.com/Kamik423/Padbury-Clock-Revived), originally inspired by [Robert Padbury](https://twitter.com/Padbury)'s [Padbury Clock](https://padbury.app).
 
