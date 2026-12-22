@@ -63,7 +63,7 @@ final class ClockView: ScreenSaverView {
     var cardBorderColor: NSColor = NSColor(white: 1.0, alpha: 0.06)
     var cardDividerColor: NSColor = .black
     var waveColor: NSColor = .white
-    var waveBaseAlpha: CGFloat = 0.12
+    var waveBaseAlpha: CGFloat = 0.085
 
     // Formatters
     var dateFormatter: DateFormatter = DateFormatter()
@@ -86,7 +86,7 @@ final class ClockView: ScreenSaverView {
     private var lastWaveDate: Date = Date()
     private var waveStartTime: CFTimeInterval? = nil
     private var waveTimer: Timer? = nil
-    private let waveDuration: TimeInterval = 5.0
+    private let waveDuration: TimeInterval = 6.5
 
     private var primaryScreen: NSScreen? {
         NSScreen.screens.first
@@ -140,7 +140,7 @@ final class ClockView: ScreenSaverView {
             cardBorderColor = foregroundColor.withAlphaComponent(0.10)
             cardDividerColor = .black
             waveColor = foregroundColor
-            waveBaseAlpha = 0.10
+            waveBaseAlpha = 0.070
         } else if preferences.appearance == .dark || (preferences.appearance == .system && systemIsDarkMode) {
             backgroundColor = .black
             foregroundColor = .white
@@ -148,7 +148,7 @@ final class ClockView: ScreenSaverView {
             cardBorderColor = NSColor(white: 1.0, alpha: 0.06)
             cardDividerColor = .black
             waveColor = NSColor(white: 1.0, alpha: 1)
-            waveBaseAlpha = 0.12
+            waveBaseAlpha = 0.085
         } else { // light theme
             backgroundColor = .white
             foregroundColor = .black
@@ -156,7 +156,7 @@ final class ClockView: ScreenSaverView {
             cardBorderColor = NSColor(white: 0.0, alpha: 0.06)
             cardDividerColor = .white
             waveColor = NSColor(white: 0.18, alpha: 1)
-            waveBaseAlpha = 0.09
+            waveBaseAlpha = 0.065
         }
 
         // Configure time formatters
@@ -543,93 +543,85 @@ final class ClockView: ScreenSaverView {
 
     private func drawBurnInWave(progress: Double) {
         let t = CGFloat(progress)
-        // Smoothstep easing for gentle acceleration and deceleration
+        // Smoothstep easing for a calm, unhurried sweep
         let eased = t * t * (3 - 2 * t)
 
-        // Smooth fade-in and fade-out at sweep edges
+        // Gentle breathing fade-in and fade-out at start and end of sweep
         let edgeFade: CGFloat
-        if t < 0.12 {
-            edgeFade = t / 0.12
-        } else if t > 0.88 {
-            edgeFade = (1 - t) / 0.12
+        if t < 0.20 {
+            let f = t / 0.20
+            edgeFade = f * f * (3 - 2 * f)
+        } else if t > 0.80 {
+            let f = (1 - t) / 0.20
+            edgeFade = f * f * (3 - 2 * f)
         } else {
             edgeFade = 1
         }
 
-        struct WaveLayer {
+        struct SilkVeil {
             let widthRatio: CGFloat
             let amplitudeRatio: CGFloat
             let frequency: CGFloat
             let phaseOffset: CGFloat
             let leadOffset: CGFloat
             let alphaScale: CGFloat
-            let drawSpine: Bool
+            let slices: Int
         }
 
-        let layers: [WaveLayer] = [
-            WaveLayer(widthRatio: 0.38, amplitudeRatio: 0.045, frequency: 2.2, phaseOffset: 0.0, leadOffset: -0.05, alphaScale: 0.55, drawSpine: false),
-            WaveLayer(widthRatio: 0.22, amplitudeRatio: 0.060, frequency: 3.1, phaseOffset: 1.4, leadOffset: 0.00, alphaScale: 1.00, drawSpine: true),
-            WaveLayer(widthRatio: 0.14, amplitudeRatio: 0.035, frequency: 4.3, phaseOffset: 2.9, leadOffset: 0.06, alphaScale: 0.65, drawSpine: false),
+        // Primary gentle S-curve silk veil + ultra-faint ambient companion mist
+        let veils: [SilkVeil] = [
+            SilkVeil(widthRatio: 0.34, amplitudeRatio: 0.055, frequency: 1.35, phaseOffset: 1.05, leadOffset: -0.06, alphaScale: 0.38, slices: 10),
+            SilkVeil(widthRatio: 0.24, amplitudeRatio: 0.068, frequency: 1.45, phaseOffset: 0.15, leadOffset: 0.00, alphaScale: 0.78, slices: 16),
         ]
 
-        let steps = 48
+        let steps = 40
         let height = bounds.height
         let width = bounds.width
 
-        for layer in layers {
-            let layerProgress = max(0, min(1, eased + layer.leadOffset * sin(t * .pi)))
-            let bandWidth = max(36, width * layer.widthRatio)
-            let amplitude = max(6, width * layer.amplitudeRatio)
-            let centerX = -bandWidth * 0.75 + (width + bandWidth * 1.5) * layerProgress
-            let phase = layer.phaseOffset + t * .pi * 2.4
+        for veil in veils {
+            let veilProgress = max(0, min(1, eased + veil.leadOffset * sin(t * .pi)))
+            let maxWidth = max(48, width * veil.widthRatio)
+            let amplitude = max(10, width * veil.amplitudeRatio)
+            let travelStart = -maxWidth - amplitude
+            let travelEnd = width + maxWidth + amplitude
+            let centerX = travelStart + (travelEnd - travelStart) * veilProgress
+            let phase = veil.phaseOffset + t * .pi * 1.35
 
-            let ribbonPath = NSBezierPath()
-            let spinePath = NSBezierPath()
-
+            // Precompute the smooth S-curve centerline once per veil
+            var centerlineX = [CGFloat](repeating: 0, count: steps + 1)
             for step in 0...steps {
                 let yNorm = CGFloat(step) / CGFloat(steps)
-                let y = yNorm * height
-                let waveShift = amplitude * sin(yNorm * layer.frequency * .pi + phase)
-                let leftX = centerX - bandWidth / 2 + waveShift
-                let point = NSPoint(x: leftX, y: y)
-                if step == 0 {
-                    ribbonPath.move(to: point)
-                } else {
-                    ribbonPath.line(to: point)
-                }
+                centerlineX[step] = centerX + amplitude * sin(yNorm * veil.frequency * .pi + phase)
+            }
 
-                if layer.drawSpine {
-                    let spinePoint = NSPoint(x: centerX + waveShift, y: y)
+            let peakOpacity = waveBaseAlpha * veil.alphaScale * edgeFade
+            let sliceCount = max(2, veil.slices)
+
+            // Layer concentric contour-aligned strips so edges feather to zero cleanly with no hard cutoff
+            for sliceIndex in 0..<sliceCount {
+                let frac = CGFloat(sliceIndex) / CGFloat(sliceCount - 1)
+                let trailingSpan = maxWidth * 0.68 * pow(1.0 - frac * 0.86, 1.45)
+                let leadingSpan = maxWidth * 0.32 * pow(1.0 - frac * 0.92, 1.75)
+
+                let path = NSBezierPath()
+                for step in 0...steps {
+                    let y = (CGFloat(step) / CGFloat(steps)) * height
+                    let pt = NSPoint(x: centerlineX[step] - trailingSpan, y: y)
                     if step == 0 {
-                        spinePath.move(to: spinePoint)
+                        path.move(to: pt)
                     } else {
-                        spinePath.line(to: spinePoint)
+                        path.line(to: pt)
                     }
                 }
-            }
+                for step in stride(from: steps, through: 0, by: -1) {
+                    let y = (CGFloat(step) / CGFloat(steps)) * height
+                    path.line(to: NSPoint(x: centerlineX[step] + leadingSpan, y: y))
+                }
+                path.close()
 
-            for step in stride(from: steps, through: 0, by: -1) {
-                let yNorm = CGFloat(step) / CGFloat(steps)
-                let y = yNorm * height
-                let waveShift = amplitude * sin(yNorm * layer.frequency * .pi + phase + 0.55)
-                let rightX = centerX + bandWidth / 2 + waveShift
-                ribbonPath.line(to: NSPoint(x: rightX, y: y))
-            }
-            ribbonPath.close()
-
-            let peakAlpha = waveBaseAlpha * layer.alphaScale * edgeFade
-            if let gradient = NSGradient(colors: [
-                waveColor.withAlphaComponent(0),
-                waveColor.withAlphaComponent(peakAlpha),
-                waveColor.withAlphaComponent(0),
-            ]) {
-                gradient.draw(in: ribbonPath, angle: 0)
-            }
-
-            if layer.drawSpine {
-                waveColor.withAlphaComponent(peakAlpha * 0.35).setStroke()
-                spinePath.lineWidth = max(1, width * 0.0015)
-                spinePath.stroke()
+                let sliceAlpha = (peakOpacity / CGFloat(sliceCount)) * (0.45 + 1.1 * frac)
+                waveColor.withAlphaComponent(sliceAlpha).setFill()
+                path.fill()
             }
         }
     }
