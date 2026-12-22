@@ -63,7 +63,7 @@ final class ClockView: ScreenSaverView {
     var cardBorderColor: NSColor = NSColor(white: 1.0, alpha: 0.06)
     var cardDividerColor: NSColor = .black
     var waveColor: NSColor = .white
-    var waveBaseAlpha: CGFloat = 0.28
+    var waveBaseAlpha: CGFloat = 0.12
 
     // Formatters
     var dateFormatter: DateFormatter = DateFormatter()
@@ -139,7 +139,7 @@ final class ClockView: ScreenSaverView {
             cardBorderColor = foregroundColor.withAlphaComponent(0.10)
             cardDividerColor = .black
             waveColor = foregroundColor
-            waveBaseAlpha = 0.24
+            waveBaseAlpha = 0.10
         } else if preferences.appearance == .dark || (preferences.appearance == .system && systemIsDarkMode) {
             backgroundColor = .black
             foregroundColor = .white
@@ -147,7 +147,7 @@ final class ClockView: ScreenSaverView {
             cardBorderColor = NSColor(white: 1.0, alpha: 0.06)
             cardDividerColor = .black
             waveColor = NSColor(white: 1.0, alpha: 1)
-            waveBaseAlpha = 0.28
+            waveBaseAlpha = 0.12
         } else { // light theme
             backgroundColor = .white
             foregroundColor = .black
@@ -155,7 +155,7 @@ final class ClockView: ScreenSaverView {
             cardBorderColor = NSColor(white: 0.0, alpha: 0.06)
             cardDividerColor = .white
             waveColor = NSColor(white: 0.18, alpha: 1)
-            waveBaseAlpha = 0.20
+            waveBaseAlpha = 0.09
         }
 
         // Configure time formatters
@@ -185,7 +185,10 @@ final class ClockView: ScreenSaverView {
         amPmFormatter.amSymbol = "AM"
         amPmFormatter.pmSymbol = "PM"
 
-        topDateFormatter.locale = Locale.autoupdatingCurrent
+        let preferredLanguage = Locale.preferredLanguages.first
+            ?? (UserDefaults.standard.array(forKey: "AppleLanguages") as? [String])?.first
+            ?? Locale.autoupdatingCurrent.identifier
+        topDateFormatter.locale = Locale(identifier: preferredLanguage)
         topDateFormatter.dateFormat = "yyyy-MM-dd EE"
 
         // Plain-text clock metrics (used when card background is disabled)
@@ -623,7 +626,7 @@ final class ClockView: ScreenSaverView {
             }
 
             if layer.drawSpine {
-                waveColor.withAlphaComponent(peakAlpha * 0.55).setStroke()
+                waveColor.withAlphaComponent(peakAlpha * 0.35).setStroke()
                 spinePath.lineWidth = max(1, width * 0.0015)
                 spinePath.stroke()
             }
