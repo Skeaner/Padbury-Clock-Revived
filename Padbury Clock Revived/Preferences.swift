@@ -135,6 +135,84 @@ class Preferences: NSObject {
             defaults.synchronize()
         }
     }
+
+    var showCardBackground: Bool {
+        // Show Fliqlo-style rounded cards behind hours, minutes, and seconds
+        get { return defaults.object(forKey: "ShowCardBackground") as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: "ShowCardBackground")
+            defaults.synchronize()
+        }
+    }
+
+    var showDate: Bool {
+        // Show date and weekday (yyyy-MM-dd EE) above the clock
+        get { return defaults.object(forKey: "ShowDate") as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: "ShowDate")
+            defaults.synchronize()
+        }
+    }
+
+    var enableBurnInWave: Bool {
+        // Periodically sweep a luminous wave across the screen to reduce burn-in
+        get { return defaults.object(forKey: "EnableBurnInWave") as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: "EnableBurnInWave")
+            defaults.synchronize()
+        }
+    }
+
+    var burnInWaveInterval: BurnInWaveInterval {
+        // Interval between anti-burn-in wave sweeps
+        get {
+            guard let minutes = defaults.object(forKey: "BurnInWaveIntervalMinutes") as? Int,
+                  let interval = BurnInWaveInterval(rawValue: minutes) else {
+                return .fifteenMinutes
+            }
+            return interval
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: "BurnInWaveIntervalMinutes")
+            defaults.synchronize()
+        }
+    }
+}
+
+// MARK: - Anti-Burn-In Wave Interval Enum
+
+enum BurnInWaveInterval: Int, CaseIterable {
+    case oneMinute = 1
+    case fiveMinutes = 5
+    case tenMinutes = 10
+    case fifteenMinutes = 15
+    case thirtyMinutes = 30
+    case sixtyMinutes = 60
+
+    var title: String {
+        switch self {
+        case .oneMinute:
+            return "1 min"
+        case .fiveMinutes:
+            return "5 min"
+        case .tenMinutes:
+            return "10 min"
+        case .fifteenMinutes:
+            return "15 min"
+        case .thirtyMinutes:
+            return "30 min"
+        case .sixtyMinutes:
+            return "60 min"
+        }
+    }
+
+    var seconds: TimeInterval {
+        TimeInterval(rawValue * 60)
+    }
+
+    static func titled(_ title: String) -> BurnInWaveInterval? {
+        return BurnInWaveInterval.allCases.first(where: { $0.title == title })
+    }
 }
 
 // MARK: - Dark Mode Enum
