@@ -17,14 +17,15 @@ final class ClockView: ScreenSaverView {
 
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
-        animationTimeInterval = 1.0
+        // Poll lightly so idle redraws happen right on exact wall-clock second boundaries (still 1 draw/sec)
+        animationTimeInterval = 0.05
         lastWaveDate = Date()
         if isPreview { ClockView.shared = self }
     }
 
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
-        animationTimeInterval = 1.0
+        animationTimeInterval = 0.05
         lastWaveDate = Date()
     }
 
@@ -88,6 +89,16 @@ final class ClockView: ScreenSaverView {
     private var waveTimer: Timer? = nil
     private let waveDuration: TimeInterval = 6.0
 
+    // Per-second render cache to align ticks cleanly and avoid redundant formatting during wave animation
+    private var lastRenderedSecond: Int = -1
+    private var cachedTimeSecond: Int = -1
+    private var cachedPlainTime: String = ""
+    private var cachedHour: String = ""
+    private var cachedMinute: String = ""
+    private var cachedSecond: String = ""
+    private var cachedAmPm: String? = nil
+    private var cachedTopDate: String = ""
+
     private var primaryScreen: NSScreen? {
         NSScreen.screens.first
     }
@@ -102,6 +113,8 @@ final class ClockView: ScreenSaverView {
 
     private func invalidateLayout() {
         hasSetup = false
+        cachedTimeSecond = -1
+        lastRenderedSecond = -1
     }
 
     func setup(force: Bool = false) {
@@ -130,6 +143,8 @@ final class ClockView: ScreenSaverView {
         // or when the night time mode conditions or dark mode changed
         if hasSetup && !(force || nightTimeModeChanged || darkModeChanged) { return }
         hasSetup = true
+        cachedTimeSecond = -1
+        lastRenderedSecond = -1
 
         // Set the background, foreground, card, and wave colors
         if useNightTimeMode {
@@ -323,6 +338,7 @@ final class ClockView: ScreenSaverView {
     override func startAnimation() {
         super.startAnimation()
         lastWaveDate = Date()
+        lastRenderedSecond = -1
     }
 
     override func stopAnimation() {
@@ -331,13 +347,21 @@ final class ClockView: ScreenSaverView {
     }
 
     override func animateOneFrame() {
-        needsDisplay = true
+        // When the wave is active, its 30 FPS timer drives redraws directly
+        if waveStartTime != nil { return }
 
-        guard shouldDrawClock, preferences.enableBurnInWave else { return }
-        if waveStartTime == nil {
-            let elapsed = Date().timeIntervalSince(lastWaveDate)
-            if elapsed >= preferences.burnInWaveInterval.seconds {
-                startWave()
+        let now = Date()
+        let currentSecond = Int(floor(now.timeIntervalSince1970))
+        if currentSecond != lastRenderedSecond {
+            lastRenderedSecond = currentSecond
+            needsDisplay = true
+
+            // Trigger wave right on a clean second boundary so seconds never jump mid-second
+            if shouldDrawClock && preferences.enableBurnInWave {
+                let elapsed = now.timeIntervalSince(lastWaveDate)
+                if elapsed >= preferences.burnInWaveInterval.seconds {
+                    startWave()
+                }
             }
         }
     }
@@ -348,11 +372,12 @@ final class ClockView: ScreenSaverView {
     }
 
     private func startWave() {
-        stopWave()
+        waveTimer?.invalidate()
+        waveTimer = nil
         waveStartTime = CACurrentMediaTime()
         lastWaveDate = Date()
 
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             guard let startTime = self.waveStartTime else {
                 self.stopWave()
@@ -375,7 +400,19 @@ final class ClockView: ScreenSaverView {
         waveTimer?.invalidate()
         waveTimer = nil
         waveStartTime = nil
+        lastRenderedSecond = Int(floor(Date().timeIntervalSince1970))
         needsDisplay = true
+    }
+
+    private func updateCachedStringsIfNeeded(for date: Date, second: Int) {
+        guard second != cachedTimeSecond else { return }
+        cachedTimeSecond = second
+        cachedPlainTime = dateFormatter.string(from: date)
+        cachedHour = hourFormatter.string(from: date)
+        cachedMinute = minuteFormatter.string(from: date)
+        cachedSecond = secondFormatter.string(from: date)
+        cachedAmPm = preferences.useAmPm ? amPmFormatter.string(from: date) : nil
+        cachedTopDate = topDateFormatter.string(from: date)
     }
 
     // MARK: - Drawing
@@ -383,8 +420,13 @@ final class ClockView: ScreenSaverView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        // Reload layout/theme variables if needed
-        setup()
+        let now = Date()
+        let currentSecond = Int(floor(now.timeIntervalSince1970))
+
+        // Only run setup check once per second (or before initial setup) to avoid redundant work at 30 FPS
+        if !hasSetup || currentSecond != cachedTimeSecond {
+            setup()
+        }
 
         // Paint full background
         backgroundColor.setFill()
@@ -393,18 +435,19 @@ final class ClockView: ScreenSaverView {
         // If configured for main screen only and this isn't the main screen, stop here
         if !shouldDrawClock { return }
 
-        let now = Date()
+        updateCachedStringsIfNeeded(for: now, second: currentSecond)
+        lastRenderedSecond = currentSecond
 
         // Draw clock (Fliqlo cards or original minimalist text)
         if preferences.showCardBackground {
-            drawCardClock(for: now)
+            drawCardClock()
         } else {
-            drawPlainClock(for: now)
+            drawPlainClock()
         }
 
         // Draw top date & weekday (no background)
         if preferences.showDate {
-            drawTopDate(for: now)
+            drawTopDate()
         }
 
         // Draw optional footer message
@@ -417,22 +460,19 @@ final class ClockView: ScreenSaverView {
         }
     }
 
-    private func drawPlainClock(for date: Date) {
+    private func drawPlainClock() {
         let targetRect = NSRect(x: 0, y: bounds.height / 2 + vOffset, width: bounds.width, height: lineHeight)
-        let time = NSString(string: dateFormatter.string(from: date))
+        let time = NSString(string: cachedPlainTime)
         time.draw(in: targetRect, withAttributes: attributes)
     }
 
-    private func drawCardClock(for date: Date) {
-        var components: [String] = [
-            hourFormatter.string(from: date),
-            minuteFormatter.string(from: date),
-        ]
+    private func drawCardClock() {
+        var components: [String] = [cachedHour, cachedMinute]
         if preferences.showSeconds {
-            components.append(secondFormatter.string(from: date))
+            components.append(cachedSecond)
         }
 
-        let amPmText = preferences.useAmPm ? amPmFormatter.string(from: date) : nil
+        let amPmText = cachedAmPm
 
         for (index, rect) in cardRects.enumerated() where index < components.count {
             // Rounded card background
@@ -502,7 +542,7 @@ final class ClockView: ScreenSaverView {
         }
     }
 
-    private func drawTopDate(for date: Date) {
+    private func drawTopDate() {
         let clockTopEdgeY: CGFloat
         if preferences.showCardBackground, let firstCard = cardRects.first {
             clockTopEdgeY = firstCard.maxY
@@ -522,7 +562,7 @@ final class ClockView: ScreenSaverView {
             width: max(0, bounds.width - horizontalMargin * 2),
             height: topDateLineHeight
         )
-        let dateString = NSString(string: topDateFormatter.string(from: date))
+        let dateString = NSString(string: cachedTopDate)
         dateString.draw(in: dateRect, withAttributes: topDateAttributes)
     }
 
@@ -583,7 +623,7 @@ final class ClockView: ScreenSaverView {
                 leadOffset: -0.08,
                 tiltRatio: 0.07,
                 alphaScale: 0.34,
-                slices: 8
+                slices: 6
             ),
             SilkVeil(
                 widthRatio: 0.22,
@@ -595,7 +635,7 @@ final class ClockView: ScreenSaverView {
                 leadOffset: 0.00,
                 tiltRatio: 0.10,
                 alphaScale: 0.72,
-                slices: 14
+                slices: 10
             ),
             SilkVeil(
                 widthRatio: 0.14,
@@ -607,11 +647,11 @@ final class ClockView: ScreenSaverView {
                 leadOffset: 0.07,
                 tiltRatio: 0.06,
                 alphaScale: 0.42,
-                slices: 10
+                slices: 6
             ),
         ]
 
-        let steps = 40
+        let steps = 28
         let height = bounds.height
         let width = bounds.width
         let swayFactor = sin(t * .pi)
