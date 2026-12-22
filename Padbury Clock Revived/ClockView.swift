@@ -14,6 +14,7 @@ final class ClockView: ScreenSaverView {
     var preferences: Preferences = Preferences()
 
     static var shared: ClockView? = nil
+    private static var isExitingProcess = false
 
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
@@ -21,17 +22,90 @@ final class ClockView: ScreenSaverView {
         animationTimeInterval = 0.05
         lastWaveDate = Date()
         if isPreview { ClockView.shared = self }
+        registerLifecycleObservers()
     }
 
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
         animationTimeInterval = 0.05
         lastWaveDate = Date()
+        registerLifecycleObservers()
     }
 
     deinit {
         waveTimer?.invalidate()
         waveTimer = nil
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
+    }
+
+    private func registerLifecycleObservers() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        workspaceCenter.addObserver(
+            self,
+            selector: #selector(handleDisplaySleep(_:)),
+            name: NSWorkspace.screensDidSleepNotification,
+            object: nil
+        )
+        workspaceCenter.addObserver(
+            self,
+            selector: #selector(handleDisplaySleep(_:)),
+            name: NSWorkspace.willSleepNotification,
+            object: nil
+        )
+        workspaceCenter.addObserver(
+            self,
+            selector: #selector(handleDisplayWake(_:)),
+            name: NSWorkspace.screensDidWakeNotification,
+            object: nil
+        )
+        workspaceCenter.addObserver(
+            self,
+            selector: #selector(handleDisplayWake(_:)),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
+
+        // Workaround for macOS 14+ legacyScreenSaver zombie process bug:
+        // only full-screen instances exit cleanly on screensaver stop so the next launch gets a fresh host process.
+        if !isPreview {
+            let distributedCenter = DistributedNotificationCenter.default()
+            distributedCenter.addObserver(
+                self,
+                selector: #selector(handleScreenSaverWillStop(_:)),
+                name: NSNotification.Name("com.apple.screensaver.willstop"),
+                object: nil
+            )
+            distributedCenter.addObserver(
+                self,
+                selector: #selector(handleScreenSaverWillStop(_:)),
+                name: NSNotification.Name("com.apple.screensaver.didstop"),
+                object: nil
+            )
+        }
+    }
+
+    @objc private func handleDisplaySleep(_ notification: Notification) {
+        stopWave(redraw: false)
+    }
+
+    @objc private func handleDisplayWake(_ notification: Notification) {
+        stopWave(redraw: false)
+        lastWaveDate = Date()
+        invalidateLayout()
+        needsDisplay = true
+    }
+
+    @objc private func handleScreenSaverWillStop(_ notification: Notification) {
+        guard !isPreview else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.stopWave(redraw: false)
+            guard !ClockView.isExitingProcess else { return }
+            ClockView.isExitingProcess = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                exit(0)
+            }
+        }
     }
 
     // MARK: - Configuration
@@ -86,6 +160,7 @@ final class ClockView: ScreenSaverView {
     // Anti-burn-in wave state
     private var lastWaveDate: Date = Date()
     private var waveStartTime: CFTimeInterval? = nil
+    private var waveStartWallDate: Date? = nil
     private var waveTimer: Timer? = nil
     private let waveDuration: TimeInterval = 6.0
 
@@ -342,13 +417,23 @@ final class ClockView: ScreenSaverView {
     }
 
     override func stopAnimation() {
-        stopWave()
+        stopWave(redraw: false)
         super.stopAnimation()
     }
 
     override func animateOneFrame() {
-        // When the wave is active, its 30 FPS timer drives redraws directly
-        if waveStartTime != nil { return }
+        // When the wave is active, its 30 FPS timer drives redraws directly;
+        // also guard against a suspended/stalled timer across sleep so the clock can never freeze.
+        if let startTime = waveStartTime {
+            let mediaElapsed = CACurrentMediaTime() - startTime
+            let wallElapsed = waveStartWallDate.map { Date().timeIntervalSince($0) } ?? mediaElapsed
+            if mediaElapsed >= waveDuration || wallElapsed >= waveDuration + 2.0 {
+                lastWaveDate = Date()
+                stopWave()
+            } else {
+                return
+            }
+        }
 
         let now = Date()
         let currentSecond = Int(floor(now.timeIntervalSince1970))
@@ -374,8 +459,10 @@ final class ClockView: ScreenSaverView {
     private func startWave() {
         waveTimer?.invalidate()
         waveTimer = nil
+        let now = Date()
         waveStartTime = CACurrentMediaTime()
-        lastWaveDate = Date()
+        waveStartWallDate = now
+        lastWaveDate = now
 
         let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             guard let self else { return }
@@ -396,12 +483,15 @@ final class ClockView: ScreenSaverView {
         needsDisplay = true
     }
 
-    private func stopWave() {
+    private func stopWave(redraw: Bool = true) {
         waveTimer?.invalidate()
         waveTimer = nil
         waveStartTime = nil
-        lastRenderedSecond = Int(floor(Date().timeIntervalSince1970))
-        needsDisplay = true
+        waveStartWallDate = nil
+        lastRenderedSecond = -1
+        if redraw {
+            needsDisplay = true
+        }
     }
 
     private func updateCachedStringsIfNeeded(for date: Date, second: Int) {
@@ -727,6 +817,16 @@ final class ClockView: ScreenSaverView {
             invalidateLayout()
         }
         super.setFrameSize(newSize)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            invalidateLayout()
+            needsDisplay = true
+        } else {
+            stopWave(redraw: false)
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
