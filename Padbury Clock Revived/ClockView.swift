@@ -137,8 +137,8 @@ final class ClockView: ScreenSaverView {
     var cardBackgroundColor: NSColor = NSColor(white: 0.11, alpha: 1)
     var cardBorderColor: NSColor = NSColor(white: 1.0, alpha: 0.06)
     var cardDividerColor: NSColor = .black
-    var waveColor: NSColor = .white
-    var waveBaseAlpha: CGFloat = 0.085
+    private var waveRenderStyle: WaveRenderStyle = .dark
+    private lazy var waveRenderer: WaveFieldRenderer = WaveFieldRenderer()
 
     // Formatters
     var dateFormatter: DateFormatter = DateFormatter()
@@ -229,24 +229,21 @@ final class ClockView: ScreenSaverView {
             cardBackgroundColor = NSColor(red: 24 / 255, green: 12 / 255, blue: 12 / 255, alpha: 1)
             cardBorderColor = foregroundColor.withAlphaComponent(0.10)
             cardDividerColor = .black
-            waveColor = foregroundColor
-            waveBaseAlpha = 0.070
+            waveRenderStyle = .nightRed
         } else if preferences.appearance == .dark || (preferences.appearance == .system && systemIsDarkMode) {
             backgroundColor = .black
             foregroundColor = .white
             cardBackgroundColor = NSColor(white: 0.11, alpha: 1)
             cardBorderColor = NSColor(white: 1.0, alpha: 0.06)
             cardDividerColor = .black
-            waveColor = NSColor(white: 1.0, alpha: 1)
-            waveBaseAlpha = 0.085
+            waveRenderStyle = .dark
         } else { // light theme
             backgroundColor = .white
             foregroundColor = .black
             cardBackgroundColor = NSColor(white: 0.92, alpha: 1)
             cardBorderColor = NSColor(white: 0.0, alpha: 0.06)
             cardDividerColor = .white
-            waveColor = NSColor(white: 0.18, alpha: 1)
-            waveBaseAlpha = 0.065
+            waveRenderStyle = .light
         }
 
         // Configure time formatters
@@ -314,8 +311,10 @@ final class ClockView: ScreenSaverView {
         // Fliqlo-style card metrics
         setupCardMetrics()
 
-        // Top date attributes (yyyy-MM-dd EE, no background)
-        let dateFontSize = max(10, min(48, bounds.height * 0.042))
+        // Top date attributes (yyyy-MM-dd EE, no background; 1.5x larger than original 0.042 / 48pt)
+        let dateFontSize = bounds.height < 250
+            ? max(11, bounds.height * 0.085)
+            : max(15, min(72, bounds.height * 0.063))
         let dateFont = preferences.nsFont(ofSize: dateFontSize)
         topDateLineHeight = ceil(dateFont.ascender - dateFont.descender + abs(dateFont.leading)) + 4
         let dateParagraphStyle = NSMutableParagraphStyle()
@@ -464,7 +463,7 @@ final class ClockView: ScreenSaverView {
         waveStartWallDate = now
         lastWaveDate = now
 
-        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             guard let startTime = self.waveStartTime else {
                 self.stopWave()
@@ -545,8 +544,8 @@ final class ClockView: ScreenSaverView {
 
         // Draw anti-burn-in sweeping wave overlay if active
         if let startTime = waveStartTime {
-            let progress = min(1.0, max(0.0, (CACurrentMediaTime() - startTime) / waveDuration))
-            drawBurnInWave(progress: progress)
+            let elapsed = max(0.0, CACurrentMediaTime() - startTime)
+            drawBurnInWave(elapsed: elapsed)
         }
     }
 
@@ -640,8 +639,8 @@ final class ClockView: ScreenSaverView {
             clockTopEdgeY = bounds.height / 2 + 0.5 * clockCapHeight
         }
 
-        let topSafeInset = (window?.screen?.safeAreaInsets.top ?? 0) + max(12, bounds.height * 0.03)
-        let spacing = max(12, bounds.height * 0.045)
+        let topSafeInset = (window?.screen?.safeAreaInsets.top ?? 0) + (bounds.height < 250 ? 4 : max(12, bounds.height * 0.03))
+        let spacing = bounds.height < 250 ? max(4, bounds.height * 0.035) : max(12, bounds.height * 0.04)
         let maxAllowedY = bounds.height - topSafeInset - topDateLineHeight
         let dateY = min(clockTopEdgeY + spacing, maxAllowedY)
 
@@ -671,134 +670,15 @@ final class ClockView: ScreenSaverView {
         NSString(string: footerMessage).draw(in: footerRect, withAttributes: footerAttributes)
     }
 
-    private func drawBurnInWave(progress: Double) {
-        let t = CGFloat(progress)
-        // Expressive ease-in-out sweep
-        let eased = t * t * (3 - 2 * t)
-
-        // Gentle breathing fade-in and fade-out at start and end of sweep
-        let edgeFade: CGFloat
-        if t < 0.16 {
-            let f = t / 0.16
-            edgeFade = f * f * (3 - 2 * f)
-        } else if t > 0.84 {
-            let f = (1 - t) / 0.16
-            edgeFade = f * f * (3 - 2 * f)
-        } else {
-            edgeFade = 1
-        }
-
-        struct SilkVeil {
-            let widthRatio: CGFloat
-            let amplitudeRatio: CGFloat
-            let frequency: CGFloat
-            let harmonicFrequency: CGFloat
-            let phaseSpeed: CGFloat
-            let phaseOffset: CGFloat
-            let leadOffset: CGFloat
-            let tiltRatio: CGFloat
-            let alphaScale: CGFloat
-            let slices: Int
-        }
-
-        // Three counter-flowing soft silk veils for fluid aurora-like motion at delicate opacity
-        let veils: [SilkVeil] = [
-            SilkVeil(
-                widthRatio: 0.34,
-                amplitudeRatio: 0.065,
-                frequency: 1.5,
-                harmonicFrequency: 2.9,
-                phaseSpeed: -3.2 * .pi,
-                phaseOffset: 0.9,
-                leadOffset: -0.08,
-                tiltRatio: 0.07,
-                alphaScale: 0.34,
-                slices: 6
-            ),
-            SilkVeil(
-                widthRatio: 0.22,
-                amplitudeRatio: 0.085,
-                frequency: 1.7,
-                harmonicFrequency: 3.4,
-                phaseSpeed: 4.4 * .pi,
-                phaseOffset: 0.15,
-                leadOffset: 0.00,
-                tiltRatio: 0.10,
-                alphaScale: 0.72,
-                slices: 10
-            ),
-            SilkVeil(
-                widthRatio: 0.14,
-                amplitudeRatio: 0.055,
-                frequency: 2.2,
-                harmonicFrequency: 4.1,
-                phaseSpeed: 5.6 * .pi,
-                phaseOffset: 2.4,
-                leadOffset: 0.07,
-                tiltRatio: 0.06,
-                alphaScale: 0.42,
-                slices: 6
-            ),
-        ]
-
-        let steps = 28
-        let height = bounds.height
-        let width = bounds.width
-        let swayFactor = sin(t * .pi)
-
-        for veil in veils {
-            let veilProgress = max(0, min(1, eased + veil.leadOffset * swayFactor))
-            let maxWidth = max(42, width * veil.widthRatio)
-            let amplitude = max(10, width * veil.amplitudeRatio)
-            let tilt = width * veil.tiltRatio * swayFactor
-            let margin = maxWidth + amplitude + abs(tilt)
-            let centerX = -margin + (width + margin * 2) * veilProgress
-            let phase = veil.phaseOffset + t * veil.phaseSpeed
-
-            // Precompute compound multi-harmonic undulating centerline and organic width breathing
-            var centerlineX = [CGFloat](repeating: 0, count: steps + 1)
-            var widthScale = [CGFloat](repeating: 1, count: steps + 1)
-            for step in 0...steps {
-                let yNorm = CGFloat(step) / CGFloat(steps)
-                let primaryWave = sin(yNorm * veil.frequency * .pi + phase)
-                let secondaryWave = sin(yNorm * veil.harmonicFrequency * .pi - phase * 0.72 + veil.phaseOffset)
-                let diagonalLean = tilt * (yNorm - 0.5)
-                centerlineX[step] = centerX + diagonalLean + amplitude * (primaryWave * 0.70 + secondaryWave * 0.30)
-
-                let breath = 0.5 + 0.5 * sin(yNorm * 2.1 * .pi - phase * 0.65 + veil.phaseOffset)
-                widthScale[step] = 0.74 + 0.42 * breath
-            }
-
-            let peakOpacity = waveBaseAlpha * veil.alphaScale * edgeFade
-            let sliceCount = max(2, veil.slices)
-
-            // Layer concentric contour-aligned strips so edges feather smoothly to zero
-            for sliceIndex in 0..<sliceCount {
-                let frac = CGFloat(sliceIndex) / CGFloat(sliceCount - 1)
-                let baseTrailing = maxWidth * 0.68 * pow(1.0 - frac * 0.86, 1.45)
-                let baseLeading = maxWidth * 0.32 * pow(1.0 - frac * 0.92, 1.75)
-
-                let path = NSBezierPath()
-                for step in 0...steps {
-                    let y = (CGFloat(step) / CGFloat(steps)) * height
-                    let pt = NSPoint(x: centerlineX[step] - baseTrailing * widthScale[step], y: y)
-                    if step == 0 {
-                        path.move(to: pt)
-                    } else {
-                        path.line(to: pt)
-                    }
-                }
-                for step in stride(from: steps, through: 0, by: -1) {
-                    let y = (CGFloat(step) / CGFloat(steps)) * height
-                    path.line(to: NSPoint(x: centerlineX[step] + baseLeading * widthScale[step], y: y))
-                }
-                path.close()
-
-                let sliceAlpha = (peakOpacity / CGFloat(sliceCount)) * (0.45 + 1.1 * frac)
-                waveColor.withAlphaComponent(sliceAlpha).setFill()
-                path.fill()
-            }
-        }
+    private func drawBurnInWave(elapsed: TimeInterval) {
+        guard let cgContext = NSGraphicsContext.current?.cgContext else { return }
+        waveRenderer.draw(
+            in: cgContext,
+            rect: bounds,
+            elapsedSec: elapsed,
+            durationSec: waveDuration,
+            style: waveRenderStyle
+        )
     }
 
     // MARK: - Preferences
@@ -832,5 +712,157 @@ final class ClockView: ScreenSaverView {
     override func viewDidChangeEffectiveAppearance() {
         invalidateLayout()
         super.viewDidChangeEffectiveAppearance()
+    }
+}
+
+// MARK: - Twisted Silk Anti-Burn-In Wave Renderer (Ported from WaveFieldGenerator)
+
+private enum WaveRenderStyle {
+    case dark
+    case nightRed
+    case light
+}
+
+private final class WaveFieldRenderer {
+    static let texWidth = 320
+    static let texHeight = 180
+
+    private static let gaussLUT: [Double] = (0..<256).map { i in
+        let z = (Double(i) / 255.0) * 4.0
+        return exp(-0.5 * z * z)
+    }
+
+    private let bitmapContext: CGContext?
+
+    init() {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        bitmapContext = CGContext(
+            data: nil,
+            width: Self.texWidth,
+            height: Self.texHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: Self.texWidth * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        )
+    }
+
+    @inline(__always)
+    private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+        let t = min(1.0, max(0.0, (x - edge0) / (edge1 - edge0)))
+        return t * t * (3.0 - 2.0 * t)
+    }
+
+    @inline(__always)
+    private static func gauss(_ dist: Double, _ sigma: Double) -> Double {
+        let z = dist / sigma
+        if z >= 4.0 { return 0.0 }
+        let idx = min(255, max(0, Int(z * (255.0 / 4.0))))
+        return gaussLUT[idx]
+    }
+
+    func draw(in cgContext: CGContext, rect: NSRect, elapsedSec: Double, durationSec: Double, style: WaveRenderStyle) {
+        guard rect.width > 0, rect.height > 0, durationSec > 0 else { return }
+        let p = max(0.0, elapsedSec / durationSec)
+        guard p < 1.0 else { return }
+        guard let bitmapContext, let rawData = bitmapContext.data else { return }
+
+        let bytes = rawData.assumingMemoryBound(to: UInt8.self)
+        let timeSec = elapsedSec
+        let fade = Self.smoothstep(0.0, 0.14, p) * Self.smoothstep(1.0, 0.86, p)
+        let pGlide = 0.35 * p + 0.65 * Self.smoothstep(0.0, 1.0, p)
+        let cxNorm = -0.22 + 1.44 * pGlide
+        let breath = 1.0 + 0.22 * sin(timeSec * 1.35)
+
+        let texW = Self.texWidth
+        let texH = Self.texHeight
+        let invH = 1.0 / Double(texH - 1)
+        let invW = 1.0 / Double(texW - 1)
+        let pi = Double.pi
+
+        for yi in 0..<texH {
+            let yn = Double(yi) * invH
+            let e1 = cxNorm +
+                (0.095 * breath) * sin(pi * yn * 1.35 - timeSec * 1.55 + 0.8) +
+                0.028 * sin(2.0 * pi * yn * 1.25 + timeSec * 2.15)
+            let e2 = cxNorm -
+                0.075 * sin(pi * yn * 1.15 + timeSec * 1.15 + 0.3) +
+                0.026 * cos(pi * yn * 1.9 - timeSec * 1.85)
+            let e3 = cxNorm - 0.045 +
+                0.068 * sin(pi * yn * 1.65 - timeSec * 2.05 + 2.1) +
+                0.018 * sin(3.0 * pi * yn + timeSec * 2.5)
+
+            let left = min(e1, e2)
+            let right = max(e1, e2)
+            let span = max(0.012, right - left)
+            let pinch = min(1.65, 0.090 / (span + 0.042))
+            let shimmer = 0.68 + 0.32 * sin(pi * yn * 1.7 - timeSec * 2.3)
+            let vMod = (0.68 + 0.32 * sin(pi * (0.10 + 0.80 * yn))) * shimmer
+            let mid = 0.5 * (e1 + e2)
+            let rowScale = vMod * fade
+            let rowByteOffset = yi * texW * 4
+            let e1GeE2 = e1 >= e2
+            let invSpan = 1.0 / span
+
+            for xi in 0..<texW {
+                let xn = Double(xi) * invW
+                var value = 0.0
+
+                if xn > left - 0.018 && xn < right + 0.018 {
+                    let inMask = Self.smoothstep(left - 0.018, left + 0.010, xn) *
+                        Self.smoothstep(right + 0.018, right - 0.010, xn)
+                    if inMask > 0.001 {
+                        let rawU = e1GeE2 ? (xn - left) * invSpan : (right - xn) * invSpan
+                        let u = min(1.0, max(0.0, rawU))
+                        value += inMask * (0.18 + 0.82 * u * u) * 0.115 * pinch
+                    }
+                }
+
+                let d1 = abs(xn - e1)
+                if d1 < 0.09 { value += Self.gauss(d1, 0.015) * 0.115 }
+
+                let d2 = abs(xn - e2)
+                if d2 < 0.10 { value += Self.gauss(d2, 0.020) * 0.068 }
+
+                let d3 = abs(xn - e3)
+                if d3 < 0.08 { value += Self.gauss(d3, 0.017) * 0.052 }
+
+                let dm = abs(xn - mid)
+                if dm < 0.24 { value += Self.gauss(dm, 0.068) * 0.036 }
+
+                value *= rowScale
+                if value > 1.0 { value = 1.0 }
+
+                let offset = rowByteOffset + xi * 4
+                switch style {
+                case .dark:
+                    let v = UInt8(min(255, max(0, Int(value * 255.0))))
+                    bytes[offset] = v
+                    bytes[offset + 1] = v
+                    bytes[offset + 2] = v
+                    bytes[offset + 3] = v
+                case .nightRed:
+                    let v = min(255, max(0, Int(value * 255.0)))
+                    bytes[offset] = UInt8(v)
+                    bytes[offset + 1] = UInt8((v * 59) / 255)
+                    bytes[offset + 2] = UInt8((v * 48) / 255)
+                    bytes[offset + 3] = UInt8(v)
+                case .light:
+                    let a = min(255, max(0, Int(value * 220.0)))
+                    bytes[offset] = UInt8((a * 38) / 255)
+                    bytes[offset + 1] = UInt8((a * 42) / 255)
+                    bytes[offset + 2] = UInt8((a * 52) / 255)
+                    bytes[offset + 3] = UInt8(a)
+                }
+            }
+        }
+
+        guard let image = bitmapContext.makeImage() else { return }
+        cgContext.saveGState()
+        cgContext.interpolationQuality = .high
+        cgContext.setBlendMode(style == .light ? .normal : .plusLighter)
+        cgContext.draw(image, in: rect)
+        cgContext.restoreGState()
     }
 }
