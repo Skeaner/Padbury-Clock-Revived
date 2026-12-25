@@ -6,37 +6,41 @@
 //
 
 import Cocoa
+import OSLog
 import QuartzCore
 import ScreenSaver
 
 final class ClockView: ScreenSaverView {
+    private static let logger = Logger(subsystem: "com.hans.Padbury-Clock-Revived", category: "ClockView")
+
     lazy var sheetController: ConfigureSheetController = ConfigureSheetController()
     var preferences: Preferences = Preferences()
 
     static var shared: ClockView? = nil
-    private static var isExitingProcess = false
 
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
-        // Poll lightly so idle redraws happen right on exact wall-clock second boundaries (still 1 draw/sec)
-        animationTimeInterval = 0.05
+        // Standard 1 Hz heartbeat; exact second alignment is handled by a single-shot timer (1 wakeup/sec)
+        animationTimeInterval = 1.0
         lastWaveDate = Date()
         if isPreview { ClockView.shared = self }
         registerLifecycleObservers()
+        Self.logger.notice("init isPreview=\(isPreview, privacy: .public) size=\(Int(frame.width))x\(Int(frame.height))")
     }
 
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
-        animationTimeInterval = 0.05
+        animationTimeInterval = 1.0
         lastWaveDate = Date()
         registerLifecycleObservers()
     }
 
     deinit {
+        secondTimer?.invalidate()
+        secondTimer = nil
         waveTimer?.invalidate()
         waveTimer = nil
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        DistributedNotificationCenter.default().removeObserver(self)
     }
 
     private func registerLifecycleObservers() {
@@ -65,46 +69,27 @@ final class ClockView: ScreenSaverView {
             name: NSWorkspace.didWakeNotification,
             object: nil
         )
-
-        // Workaround for macOS 14+ legacyScreenSaver zombie process bug:
-        // only full-screen instances exit cleanly on screensaver stop so the next launch gets a fresh host process.
-        if !isPreview {
-            let distributedCenter = DistributedNotificationCenter.default()
-            distributedCenter.addObserver(
-                self,
-                selector: #selector(handleScreenSaverWillStop(_:)),
-                name: NSNotification.Name("com.apple.screensaver.willstop"),
-                object: nil
-            )
-            distributedCenter.addObserver(
-                self,
-                selector: #selector(handleScreenSaverWillStop(_:)),
-                name: NSNotification.Name("com.apple.screensaver.didstop"),
-                object: nil
-            )
-        }
     }
 
     @objc private func handleDisplaySleep(_ notification: Notification) {
-        stopWave(redraw: false)
+        Self.logger.notice("displaySleep notification=\(notification.name.rawValue, privacy: .public)")
+        stopSecondTimer()
+        stopWave(redraw: false, resumeClock: false)
     }
 
     @objc private func handleDisplayWake(_ notification: Notification) {
-        stopWave(redraw: false)
+        Self.logger.notice("displayWake notification=\(notification.name.rawValue, privacy: .public) hasWindow=\(self.window != nil) isAnimating=\(self.isAnimating)")
+        stopWave(redraw: false, resumeClock: false)
         lastWaveDate = Date()
+        hasLoggedFirstDraw = false
         invalidateLayout()
-        needsDisplay = true
-    }
-
-    @objc private func handleScreenSaverWillStop(_ notification: Notification) {
-        guard !isPreview else { return }
-        DispatchQueue.main.async { [weak self] in
-            self?.stopWave(redraw: false)
-            guard !ClockView.isExitingProcess else { return }
-            ClockView.isExitingProcess = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                exit(0)
+        if window != nil {
+            if !isAnimating {
+                startAnimation()
+            } else {
+                scheduleNextSecondTick()
             }
+            needsDisplay = true
         }
     }
 
@@ -157,12 +142,14 @@ final class ClockView: ScreenSaverView {
     var lastUsedNightTimeMode: Bool = false
     var systemWasDarkMode: Bool = false
 
-    // Anti-burn-in wave state
+    // Anti-burn-in wave & second-alignment timer state
     private var lastWaveDate: Date = Date()
     private var waveStartTime: CFTimeInterval? = nil
     private var waveStartWallDate: Date? = nil
     private var waveTimer: Timer? = nil
+    private var secondTimer: Timer? = nil
     private let waveDuration: TimeInterval = 6.0
+    private var hasLoggedFirstDraw: Bool = false
 
     // Per-second render cache to align ticks cleanly and avoid redundant formatting during wave animation
     private var lastRenderedSecond: Int = -1
@@ -174,15 +161,13 @@ final class ClockView: ScreenSaverView {
     private var cachedAmPm: String? = nil
     private var cachedTopDate: String = ""
 
-    private var primaryScreen: NSScreen? {
-        NSScreen.screens.first
-    }
-
     private var shouldDrawClock: Bool {
         if isPreview { return true }
         guard preferences.mainScreenOnly else { return true }
-        guard let windowScreen = window?.screen else { return false }
-        guard let primaryScreen else { return true }
+        let screens = NSScreen.screens
+        if screens.count <= 1 { return true }
+        guard let windowScreen = window?.screen else { return true }
+        guard let primaryScreen = screens.first else { return true }
         return windowScreen == primaryScreen
     }
 
@@ -413,26 +398,43 @@ final class ClockView: ScreenSaverView {
         super.startAnimation()
         lastWaveDate = Date()
         lastRenderedSecond = -1
+        hasLoggedFirstDraw = false
+        Self.logger.notice("startAnimation isPreview=\(self.isPreview, privacy: .public) size=\(Int(self.bounds.width))x\(Int(self.bounds.height)) hasWindow=\(self.window != nil)")
+        needsDisplay = true
+        scheduleNextSecondTick()
     }
 
     override func stopAnimation() {
-        stopWave(redraw: false)
+        Self.logger.notice("stopAnimation isPreview=\(self.isPreview, privacy: .public)")
+        stopSecondTimer()
+        stopWave(redraw: false, resumeClock: false)
         super.stopAnimation()
     }
 
-    override func animateOneFrame() {
-        // When the wave is active, its 30 FPS timer drives redraws directly;
-        // also guard against a suspended/stalled timer across sleep so the clock can never freeze.
-        if let startTime = waveStartTime {
-            let mediaElapsed = CACurrentMediaTime() - startTime
-            let wallElapsed = waveStartWallDate.map { Date().timeIntervalSince($0) } ?? mediaElapsed
-            if mediaElapsed >= waveDuration || wallElapsed >= waveDuration + 2.0 {
-                lastWaveDate = Date()
-                stopWave()
-            } else {
-                return
-            }
+    private func scheduleNextSecondTick() {
+        stopSecondTimer()
+        guard isAnimating, waveStartTime == nil, window != nil else { return }
+
+        let nowTime = Date().timeIntervalSince1970
+        let nextBoundary = floor(nowTime) + 1.005
+        let delay = max(0.02, nextBoundary - nowTime)
+
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            self?.handleSecondTick()
         }
+        timer.tolerance = 0.005
+        RunLoop.main.add(timer, forMode: .common)
+        secondTimer = timer
+    }
+
+    private func stopSecondTimer() {
+        secondTimer?.invalidate()
+        secondTimer = nil
+    }
+
+    private func handleSecondTick() {
+        stopSecondTimer()
+        guard waveStartTime == nil else { return }
 
         let now = Date()
         let currentSecond = Int(floor(now.timeIntervalSince1970))
@@ -445,8 +447,31 @@ final class ClockView: ScreenSaverView {
                 let elapsed = now.timeIntervalSince(lastWaveDate)
                 if elapsed >= preferences.burnInWaveInterval.seconds {
                     startWave()
+                    return
                 }
             }
+        }
+
+        scheduleNextSecondTick()
+    }
+
+    override func animateOneFrame() {
+        // Guard against a suspended/stalled wave timer across sleep so the clock can never freeze
+        if let startTime = waveStartTime {
+            let mediaElapsed = CACurrentMediaTime() - startTime
+            let wallElapsed = waveStartWallDate.map { Date().timeIntervalSince($0) } ?? mediaElapsed
+            if mediaElapsed >= waveDuration || wallElapsed >= waveDuration + 2.0 {
+                lastWaveDate = Date()
+                stopWave()
+            } else {
+                return
+            }
+        }
+
+        // 1 Hz ScreenSaverView heartbeat fallback in case secondTimer was paused or not yet scheduled
+        let currentSecond = Int(floor(Date().timeIntervalSince1970))
+        if secondTimer == nil || currentSecond != lastRenderedSecond {
+            handleSecondTick()
         }
     }
 
@@ -456,6 +481,7 @@ final class ClockView: ScreenSaverView {
     }
 
     private func startWave() {
+        stopSecondTimer()
         waveTimer?.invalidate()
         waveTimer = nil
         let now = Date()
@@ -482,7 +508,7 @@ final class ClockView: ScreenSaverView {
         needsDisplay = true
     }
 
-    private func stopWave(redraw: Bool = true) {
+    private func stopWave(redraw: Bool = true, resumeClock: Bool = true) {
         waveTimer?.invalidate()
         waveTimer = nil
         waveStartTime = nil
@@ -490,6 +516,9 @@ final class ClockView: ScreenSaverView {
         lastRenderedSecond = -1
         if redraw {
             needsDisplay = true
+        }
+        if resumeClock && isAnimating && window != nil {
+            scheduleNextSecondTick()
         }
     }
 
@@ -522,7 +551,18 @@ final class ClockView: ScreenSaverView {
         bounds.fill()
 
         // If configured for main screen only and this isn't the main screen, stop here
-        if !shouldDrawClock { return }
+        if !shouldDrawClock {
+            if !hasLoggedFirstDraw {
+                hasLoggedFirstDraw = true
+                Self.logger.notice("draw skipped (shouldDrawClock=false) screens=\(NSScreen.screens.count)")
+            }
+            return
+        }
+
+        if !hasLoggedFirstDraw {
+            hasLoggedFirstDraw = true
+            Self.logger.notice("firstDraw size=\(Int(self.bounds.width))x\(Int(self.bounds.height)) cardMode=\(self.preferences.showCardBackground)")
+        }
 
         updateCachedStringsIfNeeded(for: now, second: currentSecond)
         lastRenderedSecond = currentSecond
@@ -701,11 +741,16 @@ final class ClockView: ScreenSaverView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        Self.logger.notice("viewDidMoveToWindow hasWindow=\(self.window != nil) size=\(Int(self.bounds.width))x\(Int(self.bounds.height))")
         if window != nil {
             invalidateLayout()
             needsDisplay = true
+            if isAnimating && waveStartTime == nil {
+                scheduleNextSecondTick()
+            }
         } else {
-            stopWave(redraw: false)
+            stopSecondTimer()
+            stopWave(redraw: false, resumeClock: false)
         }
     }
 
